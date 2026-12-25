@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Needle Guitar Tuner</title>
+<meta name="claude:search" content="A guitar tuner with a vintage needle meter in surf green and ivory. Pluck a string and it shows whether the note is flat, sharp or in tune, with standard and alternate tunings such as drop D, open G and DADGAD.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Jost:wght@400;500;700&display=swap">
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);--room:#9cc5b4;--text:#10261f;--face:#f4edd3;--ink:#231d16;--red:#b9281d;--chrome:#d9dedb;color-scheme:light}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--room:#17312b;--text:#e6efe6;--face:#e8dfbd;--chrome:#8e9a95;color-scheme:dark}}
+:root[data-theme="dark"]{--room:#17312b;--text:#e6efe6;--face:#e8dfbd;--chrome:#8e9a95;color-scheme:dark}
+*,*:before,*:after{box-sizing:inherit}
+body{margin:0;background:var(--room);color:var(--text);font:400 16px/1.4 Jost,Futura,sans-serif}
+main{max-width:420px;margin:auto;padding:20px 16px;text-align:center}
+h1{font-size:1.25rem;font-weight:500;margin:0 0 14px}
+svg{display:block;width:100%;background:var(--face);border:8px solid var(--chrome);border-radius:22px 22px 8px 8px;box-shadow:inset 0 0 30px #0002}
+svg text{fill:var(--ink);font:500 13px Jost,sans-serif;text-anchor:middle}
+#needle{stroke:var(--red);stroke-width:3;stroke-linecap:round;transform-origin:160px 200px;transform:rotate(-52deg);transition:transform .12s ease-out}
+#lamp{fill:#0002;stroke:var(--ink)}
+.ok #lamp{fill:#2fb35a}
+#note{font-size:4.5rem;font-weight:700;line-height:1.1;margin-top:8px}
+#msg{min-height:2.8em;margin:0}
+#strings{display:flex;justify-content:space-between;margin:14px 0}
+button,select{font:500 1rem Jost,Futura,sans-serif;color:var(--ink);background:var(--face);border:2px solid var(--ink);cursor:pointer}
+#strings button{width:48px;height:48px;border-radius:50%;border:4px solid var(--chrome)}
+#strings button.on{background:var(--ink);color:var(--face)}
+select{width:100%;padding:10px;border-radius:8px}
+#mic{width:100%;margin-top:12px;padding:14px;border-radius:40px;background:var(--red);border-color:var(--red);color:#fff;font-size:1.15rem}
+:focus-visible{outline:3px solid var(--text);outline-offset:2px}
+@media(prefers-reduced-motion:reduce){#needle{transition:none}}
+</style>
+</head>
+<body>
+<main>
+<h1>Guitar tuner</h1>
+<svg id="meter" viewBox="0 0 320 200" role="img" aria-label="Tuning needle">
+<g id="ticks"></g>
+<text x="62" y="140">Flat</text><text x="258" y="140">Sharp</text>
+<circle id="lamp" cx="160" cy="105" r="9"/>
+<line id="needle" x1="160" y1="200" x2="160" y2="40"/>
+<circle cx="160" cy="200" r="20" fill="#231d16"/>
+</svg>
+<div id="note">–</div>
+<p id="msg" aria-live="polite">Tap “Start listening”, then pluck one string.</p>
+<div id="strings"></div>
+<select id="tuning" aria-label="Tuning"></select>
+<button id="mic">Start listening</button>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const T={"Standard":[40,45,50,55,59,64],"Drop D":[38,45,50,55,59,64],"Half step down":[39,44,49,54,58,63],"Full step down":[38,43,48,53,57,62],"Open G":[38,43,50,55,59,62],"Open D":[38,45,50,54,57,62],"DADGAD":[38,45,50,55,57,62]};
+const hz=m=>440*2**((m-69)/12);
+const name=m=>($("tuning").value==="Half step down"?["C","D♭","D","E♭","E","F","G♭","G","A♭","A","B♭","B"]:["C","C♯","D","D♯","E","F","F♯","G","G♯","A","A♯","B"])[m%12];
+let lock=null,ctx,stream,timer,hist=[],heard=0,noMic=false;
+
+for(let c=-50;c<=50;c+=5){
+  const a=c*.9*Math.PI/180,big=c%25===0,p=r=>[160+r*Math.sin(a),200-r*Math.cos(a)];
+  const [x1,y1]=p(150),[x2,y2]=p(big?134:142),[tx,ty]=p(166);
+  $("ticks").innerHTML+=`<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#231d16" stroke-width="${big?2.5:1}"/>`+(big?`<text x="${tx}" y="${ty}">${c>0?"+":""}${c}</text>`:"");
+}
+for(const k in T)$("tuning").add(new Option(k+" ("+(k==="Half step down"?"E♭":"")+(k==="Half step down"?" down":T[k].length+" strings")+")",k));
+[...$("tuning").options].forEach(o=>o.text=o.value);
+try{const s=localStorage.getItem("tuning");if(T[s])$("tuning").value=s}catch(e){}
+
+function draw(active){
+  $("strings").innerHTML="";
+  T[$("tuning").value].forEach((m,i)=>{
+    const b=document.createElement("button");
+    b.textContent=name(m);
+    b.className=i===(lock??active)?"on":"";
+    b.setAttribute("aria-label",`String ${6-i}, ${name(m)}`);
+    b.onclick=()=>{lock=lock===i?null:i;draw();if(noMic)tone(hz(m));else $("msg").textContent=lock===null?"Automatic string detection is on.":`Locked to ${name(m)}. Tap it again for automatic.`};
+    $("strings").append(b);
+  });
+}
+function rest(){$("needle").style.transform="rotate(-52deg)";$("note").textContent="–";$("meter").classList.remove("ok")}
+function tone(f){
+  ctx=ctx||new (window.AudioContext||window.webkitAudioContext)();ctx.resume();
+  const o=ctx.createOscillator(),g=ctx.createGain(),t=ctx.currentTime;
+  o.type="triangle";o.frequency.value=f;
+  g.gain.setValueAtTime(.4,t);g.gain.exponentialRampToValueAtTime(.001,t+2.5);
+  o.connect(g).connect(ctx.destination);o.start();o.stop(t+2.5);
+}
+function pitch(b,sr){
+  const W=2048,max=Math.min(Math.floor(sr/55),b.length-W);
+  let e=0;for(let i=0;i<W;i++)e+=b[i]*b[i];
+  if(Math.sqrt(e/W)<.008)return null;
+  const d=new Float32Array(max+1);let sum=0;d[0]=1;
+  for(let t=1;t<=max;t++){let s=0;for(let i=0;i<W;i++){const x=b[i]-b[i+t];s+=x*x}sum+=s;d[t]=s*t/sum||1}
+  for(let t=Math.floor(sr/700);t<max;t++)if(d[t]<.15){
+    while(t+1<max&&d[t+1]<d[t])t++;
+    const den=d[t-1]-2*d[t]+d[t+1];
+    return sr/(t+(den?(d[t-1]-d[t+1])/(2*den):0));
+  }
+  return null;
+}
+function show(f){
+  if(hist.length&&Math.abs(Math.log2(f/hist[hist.length-1]))>.2)hist=[];
+  hist.push(f);if(hist.length>5)hist.shift();
+  f=[...hist].sort((a,b)=>a-b)[hist.length>>1];
+  const s=T[$("tuning").value],off=m=>1200*Math.log2(f/hz(m));
+  const i=lock??s.reduce((best,m,j)=>Math.abs(off(m))<Math.abs(off(s[best]))?j:best,0);
+  const c=off(s[i]),ok=Math.abs(c)<=5;
+  $("needle").style.transform=`rotate(${Math.max(-50,Math.min(50,c))*.9}deg)`;
+  $("meter").classList.toggle("ok",ok);
+  $("note").textContent=name(s[i]);
+  $("msg").textContent=ok?"In tune":`${c<0?"Flat. Tighten":"Sharp. Loosen"} the string (${Math.abs(Math.round(c))} cents).`;
+  draw(i);
+}
+function stop(){
+  clearInterval(timer);stream?.getTracks().forEach(t=>t.stop());stream=null;hist=[];
+  $("mic").textContent="Start listening";rest();draw();
+}
+$("mic").onclick=async()=>{
+  if(stream){stop();$("msg").textContent="Stopped.";return}
+  try{
+    ctx=ctx||new (window.AudioContext||window.webkitAudioContext)();await ctx.resume();
+    stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
+  }catch(e){
+    noMic=true;
+    $("msg").textContent="The mic didn’t start. If you just allowed it, tap again. Otherwise open this page in Safari or Chrome, or tap a string to hear its note.";
+    return;
+  }
+  noMic=false;
+  const an=ctx.createAnalyser();an.fftSize=4096;ctx.createMediaStreamSource(stream).connect(an);
+  const buf=new Float32Array(an.fftSize);
+  $("mic").textContent="Stop listening";$("msg").textContent="Listening. Pluck one string.";
+  heard=0;
+  timer=setInterval(()=>{
+    an.getFloatTimeDomainData(buf);
+    const f=pitch(buf,ctx.sampleRate);
+    if(f){heard=Date.now();show(f)}
+    else if(heard&&Date.now()-heard>1500){heard=0;hist=[];rest();draw();$("msg").textContent="Listening. Pluck one string."}
+  },70);
+};
+$("tuning").onchange=()=>{lock=null;hist=[];rest();draw();try{localStorage.setItem("tuning",$("tuning").value)}catch(e){}};
+document.addEventListener("visibilitychange",()=>{if(document.hidden&&stream)stop()});
+draw();
+</script>
+</body>
+</html>
